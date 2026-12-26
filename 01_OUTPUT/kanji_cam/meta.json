@@ -1,0 +1,14 @@
+{
+  "title": "Kanji Cam",
+  "date": "2026-12-26",
+  "type": "tool",
+  "category": "tool",
+  "status": "published",
+  "featured": false,
+  "thumbnail": "image.jpg",
+  "tags": [
+    "generative art",
+    "camera",
+    "kanji"
+  ]
+}

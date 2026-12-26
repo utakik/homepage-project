@@ -1,0 +1,128 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Kanji Cam</title>
+<meta name="claude:search" content="Phone camera toy that turns what the camera sees into blocks of kanji in real time. Big uniform areas become big characters, small details become small ones. Works with the live camera or a video file. Generative video art, text-as-image, ASCII-art style.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: full-height stage (canvas) with a slim control tray under it; dark single look because the canvas is black */
+:root{--bg:#0a0b0c;--panel:#16181a;--line:#2a2d30;--fg:#e8e9e6;--muted:#8b9096;--accent:#7dffb0;--accent-fg:#06130b;
+--ui:"Noto Sans JP","Inter",system-ui,-apple-system,"Hiragino Sans",sans-serif;--mono:ui-monospace,Menlo,monospace;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--ui);font-size:14px;line-height:1.45;margin:0;
+ padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:12px;
+ display:grid;grid-template-rows:minmax(0,1fr) auto;gap:12px}
+.stage{min-height:0;display:flex;justify-content:center;align-items:center;position:relative}
+canvas{max-width:100%;max-height:100%;background:#000;border-radius:4px;display:block}
+.hint{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+.hint h1{font-size:22px;margin:0;letter-spacing:.02em}
+.hint p{margin:0;color:var(--muted);max-width:34ch}
+.tray{display:grid;gap:10px;min-width:0}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+button,.filebtn{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--fg);padding:9px 14px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center}
+button.pri{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+button:focus-visible,input:focus-visible,.filebtn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px}
+.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 16px}
+.sl{display:grid;gap:2px;min-width:0}
+.sl span{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.sl output{font-family:var(--mono);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.msg{color:var(--muted);font-size:12px;min-height:1.4em;margin:0}
+video{display:none}
+[hidden]{display:none!important}
+</style>
+<div class="stage" id="stage">
+  <canvas id="cv" width="540" height="960" aria-label="Camera image turned into kanji"></canvas>
+  <div class="hint" id="hint">
+    <h1>Kanji Cam</h1>
+    <p>Turns whatever the camera sees into blocks of kanji. The bigger the flat area, the bigger the character.</p>
+  </div>
+</div>
+<div class="tray">
+  <div class="btns">
+    <button class="pri" id="camBtn" type="button">Open camera</button>
+    <label class="filebtn" id="fileLbl"><input type="file" id="fileIn" accept="video/*">Try a video file</label>
+    <button id="flipBtn" type="button" hidden>Flip camera</button>
+    <button id="edgeBtn" type="button" aria-pressed="false">Outlines</button>
+  </div>
+  <div class="sliders">
+    <label class="sl"><span>Coarseness (characters across)<output id="colsO">22</output></span><input type="range" id="cols" min="12" max="40" value="22"></label>
+    <label class="sl"><span>Original video<output id="origO">12%</output></span><input type="range" id="orig" min="0" max="60" value="12"></label>
+    <label class="sl"><span>Character swap<output id="swapO">Slow</output></span><input type="range" id="swap" min="0" max="3" value="1"></label>
+  </div>
+  <p class="msg" id="msg">Regions are sorted by colour only: skin = hand/finger/arm, green = leaf/tree, blue = sky/water, dark = shadow, bright = white/light, grey = stone/wall, warm = fire/wood, purple = cloth/flower. No object recognition.</p>
+</div>
+<script>
+const $=id=>document.getElementById(id), cv=$("cv"), ctx=cv.getContext("2d",{alpha:false});
+const vid=document.createElement("video"); vid.playsInline=true; vid.muted=true; vid.loop=true;
+const CLS=[ // name, kanji pool, colour, max block (cells), brightness damp
+ {k:"暗影闇奥",c:[150,150,160],max:4,d:.6},{k:"手指肌腕拳",c:[110,255,130],max:8,d:1},{k:"葉木緑草林",c:[90,230,100],max:8,d:1},
+ {k:"空水青海雲",c:[110,190,255],max:4,d:.75},{k:"白光明紙雪",c:[250,250,245],max:8,d:1},{k:"石壁灰鉄地",c:[185,185,185],max:4,d:.7},
+ {k:"火赤橙木土",c:[255,150,70],max:8,d:1},{k:"紫布花衣袖",c:[225,130,240],max:8,d:1}];
+let stream=null, facing="environment", nx=22, ny=40, small=document.createElement("canvas"), sctx=small.getContext("2d",{willReadFrequently:true});
+let ema=null, cls=null, edge=false, last=0, running=false;
+function classify(r,g,b){
+  const mx=Math.max(r,g,b), mn=Math.min(r,g,b), v=mx/255, s=mx?(mx-mn)/mx:0; let h=0;
+  if(mx!==mn){const d=mx-mn; h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4; h*=60; if(h<0)h+=360;}
+  const cr=.5*r-.4187*g-.0813*b+128, cb=-.1687*r-.3313*g+.5*b+128;
+  if(v<.2) return 0;
+  if(cr>133&&cr<175&&cb>77&&cb<128&&s>.15&&s<.7&&v>.28&&h<50) return 1;
+  if(s<.14) return v>.72?4:5;
+  if(h>=75&&h<170&&s>.18) return 2;
+  if(h>=170&&h<255) return 3;
+  if(h>=255&&h<345) return 7;
+  if(s>.4) return 6;
+  return v>.72?4:5;
+}
+function size(){ const W=cv.width; const cw=W/nx; ny=Math.max(8,Math.round((cv.height)/cw)); small.width=nx; small.height=ny; ema=null; cls=null; }
+function frame(t){
+  if(!running) return; requestAnimationFrame(frame); if(t-last<45) return; last=t;
+  if(vid.readyState<2||!vid.videoWidth) return;
+  const vw=vid.videoWidth, vh=vid.videoHeight, ca=cv.width/cv.height, va=vw/vh; let sx=0,sy=0,sw=vw,sh=vh;
+  if(va>ca){sw=vh*ca; sx=(vw-sw)/2;} else {sh=vw/ca; sy=(vh-sh)/2;}
+  sctx.drawImage(vid,sx,sy,sw,sh,0,0,nx,ny); const px=sctx.getImageData(0,0,nx,ny).data, n=nx*ny;
+  if(!ema){ema=new Float32Array(n*3); for(let i=0;i<n;i++){ema[i*3]=px[i*4];ema[i*3+1]=px[i*4+1];ema[i*3+2]=px[i*4+2];}} else for(let i=0;i<n;i++){for(let j=0;j<3;j++) ema[i*3+j]=.45*px[i*4+j]+.55*ema[i*3+j];}
+  const c=new Uint8Array(n), lum=new Float32Array(n);
+  for(let i=0;i<n;i++){c[i]=classify(ema[i*3],ema[i*3+1],ema[i*3+2]); lum[i]=(.299*ema[i*3]+.587*ema[i*3+1]+.114*ema[i*3+2])/255;}
+  // majority 3x3 so single odd cells do not break big blocks
+  const m=new Uint8Array(n);
+  for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){const cnt=new Uint8Array(8); for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=x+dx,Y=y+dy; if(X>=0&&Y>=0&&X<nx&&Y<ny) cnt[c[Y*nx+X]]++;} let b=c[y*nx+x]; for(let k=0;k<8;k++) if(cnt[k]>cnt[b]) b=k; m[y*nx+x]=b;}
+  const cs=cv.width/nx, orig=$("orig").value/100;
+  ctx.globalAlpha=1; ctx.fillStyle="#000"; ctx.fillRect(0,0,cv.width,cv.height);
+  if(orig>0){ctx.globalAlpha=orig; ctx.drawImage(vid,sx,sy,sw,sh,0,0,cv.width,cv.height); ctx.globalAlpha=1;}
+  const used=new Uint8Array(n), step=[0,6,2.2,.8][+$("swap").value], tk=Math.floor(t/1000*step);
+  ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.lineWidth=1;
+  for(const sz of [8,4,2,1]) for(let by=0;by+sz<=ny;by+=sz) for(let bx=0;bx+sz<=nx;bx+=sz){
+    let ok=true; const k=m[by*nx+bx]; if(sz>CLS[k].max) continue;
+    for(let y=by;y<by+sz&&ok;y++)for(let x=bx;x<bx+sz;x++){ if(used[y*nx+x]||m[y*nx+x]!==k){ok=false;break;} }
+    if(!ok) continue;
+    for(let y=by;y<by+sz;y++)for(let x=bx;x<bx+sz;x++) used[y*nx+x]=1;
+    let L=0; for(let y=by;y<by+sz;y++)for(let x=bx;x<bx+sz;x++) L+=lum[y*nx+x]; L/=sz*sz;
+    const g=(.45+.55*Math.min(1,L*1.5))*CLS[k].d, col=CLS[k].c, pool=CLS[k].k, ch=pool[(bx*7+by*13+sz*3+tk)%pool.length], S=sz*cs;
+    ctx.fillStyle=`rgb(${col[0]*g|0},${col[1]*g|0},${col[2]*g|0})`; ctx.font=`${(S*.9)|0}px "Noto Sans JP","Hiragino Sans","Yu Gothic",sans-serif`;
+    ctx.fillText(ch,bx*cs+S/2,by*cs+S/2+S*.04);
+    if(edge){ctx.strokeStyle=`rgba(${col[0]},${col[1]},${col[2]},.35)`; ctx.strokeRect(bx*cs+.5,by*cs+.5,S-1,S-1);}
+  }
+}
+function start(){ $("hint").hidden=true; if(!running){running=true; size(); requestAnimationFrame(frame);} }
+async function openCam(){
+  const msg=$("msg");
+  try{
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:720},height:{ideal:1280}},audio:false});
+    vid.srcObject=stream; await vid.play(); $("flipBtn").hidden=false; start();
+  }catch(e){ msg.textContent="Camera unavailable ("+(e&&e.name||"error")+"). If this page is not allowed to use the camera, use \"Try a video file\" instead."; }
+}
+$("camBtn").onclick=openCam;
+$("flipBtn").onclick=()=>{facing=facing==="environment"?"user":"environment"; openCam();};
+$("fileIn").onchange=e=>{const f=e.target.files[0]; if(!f) return; if(stream){stream.getTracks().forEach(t=>t.stop()); stream=null;} vid.srcObject=null; vid.src=URL.createObjectURL(f); vid.play().then(start).catch(()=>{$("msg").textContent="This video could not be played."});};
+$("edgeBtn").onclick=e=>{edge=!edge; e.currentTarget.setAttribute("aria-pressed",edge);};
+$("cols").oninput=e=>{nx=+e.target.value; $("colsO").textContent=nx; size();};
+$("orig").oninput=e=>{$("origO").textContent=e.target.value+"%";};
+$("swap").oninput=e=>{$("swapO").textContent=["Off","Slow","Normal","Fast"][+e.target.value];};
+if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$("camBtn").hidden=true;}
+nx=+$("cols").value; size();
+</script>
+
+</body></html>
