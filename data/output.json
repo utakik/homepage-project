@@ -1,5 +1,21 @@
 [
   {
+    "slug": "kanji_cam",
+    "title": "Kanji Cam",
+    "date": "2026-12-26",
+    "status": "published",
+    "tags": [
+      "generative art",
+      "camera",
+      "kanji"
+    ],
+    "excerpt": "カメラの映像を色のまとまりに応じて、大小の漢字で描き直す実験。映像の見え方を少し",
+    "hasText": true,
+    "hasImage": true,
+    "textPath": "01_OUTPUT/kanji_cam/text.md",
+    "imagePath": "01_OUTPUT/kanji_cam/image.jpg"
+  },
+  {
     "slug": "note_esp",
     "title": "zine-transportation-achievement",
     "date": "2026-04-19",
